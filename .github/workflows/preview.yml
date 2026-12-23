@@ -15,11 +15,14 @@ permissions:
 jobs:
   portable:
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     env:
       VITE_AGENTERO_ACCOUNT_SURFACE: '0'
       NODE_OPTIONS: --max-old-space-size=6144
-      CARGO_INCREMENTAL: '0'
+      # Keep release behavior for the CLI and desktop, but favor build speed.
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
     steps:
       - uses: actions/checkout@v5
         id: source
@@ -32,6 +35,12 @@ jobs:
           node-version: 24
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: ~/AppData/Roaming/tesseract-rs
+          key: tesseract-rs-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: tesseract-rs-${{ runner.os }}-
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
