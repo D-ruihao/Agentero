@@ -1,0 +1,64 @@
+name: Windows preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or commit to build
+        default: main
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      VITE_AGENTERO_ACCOUNT_SURFACE: '0'
+      NODE_OPTIONS: --max-old-space-size=6144
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v5
+        id: source
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - run: pnpm install --frozen-lockfile
+      - name: Build without installer or updater artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          '{"identifier":"io.github.d-ruihao.agentero-preview","bundle":{"createUpdaterArtifacts":false}}' |
+            Set-Content preview.json -Encoding utf8
+          pnpm tauri build --no-bundle --config "$PWD/preview.json" -- --locked
+      - name: Verify desktop resources
+        working-directory: target/release
+        run: |
+          foreach ($file in 'agentero.exe','cli/agentero-cli.exe','pdfium/pdfium.dll','adapters/manifest.json','dictionary/lexicon.sqlite','rtex/tex/rtex-bg.lua') {
+            if (!(Test-Path $file -PathType Leaf)) { throw "Missing $file" }
+          }
+          git diff --exit-code -- :/Cargo.lock :/pnpm-lock.yaml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Agentero-windows-x64-${{ steps.source.outputs.commit }}
+          path: |
+            target/release/agentero.exe
+            target/release/cli/
+            target/release/pdfium/
+            target/release/adapters/
+            target/release/dictionary/
+            target/release/rtex/
+          if-no-files-found: error
+          retention-days: 3
