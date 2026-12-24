@@ -56,7 +56,7 @@ export function CreatePropertyDialog({
 	onOpenChange: (open: boolean) => void;
 	vaultPath?: string | null;
 }) {
-	const { t } = useTranslation("sidebar");
+	const { t } = useTranslation(["sidebar", "common"]);
 	const [name, setName] = useState("");
 	const [type, setType] = useState<PropertyType>("select");
 	const [extraFields, setExtraFields] = useState<ExtraFieldSummary[]>([]);
@@ -84,7 +84,6 @@ export function CreatePropertyDialog({
 		if (!next) {
 			setName("");
 			setType("select");
-			setExtraKey("");
 		}
 		onOpenChange(next);
 	};
@@ -102,10 +101,7 @@ export function CreatePropertyDialog({
 				selectedExtra?.key,
 			);
 			if (!created) return;
-			setName("");
-			setType("select");
-			setExtraKey("");
-			onOpenChange(false);
+			handleOpenChange(false);
 		} finally {
 			setSubmitting(false);
 		}
@@ -230,10 +226,10 @@ export function CreatePropertyDialog({
 						onClick={() => handleOpenChange(false)}
 						disabled={submitting}
 					>
-						{t("common.cancel", "Cancel")}
+						{t("common:cancel")}
 					</Button>
 					<Button onClick={handleCreate} disabled={!name.trim() || submitting}>
-						{t("common.create", "Create")}
+						{t("papersLibrary.customProperties.createOption")}
 					</Button>
 				</DialogFooter>
 			</DialogContent>

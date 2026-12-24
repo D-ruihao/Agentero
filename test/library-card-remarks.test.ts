@@ -9,7 +9,6 @@ import {
 	useCardBackFields,
 } from "@/components/library/library-card-view";
 import { buildPaperRow } from "@/components/library/library-row-utils";
-import * as custom from "@/lib/paper/custom-properties-store";
 import {
 	type CustomProperty,
 	customPropertiesStore,
@@ -19,8 +18,7 @@ import * as external from "@/lib/platform/open-external";
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({ t: (k: string) => k, i18n: { language: "en" } }),
 }));
-const inView = vi.hoisted(() => vi.fn(() => true));
-vi.mock("@/hooks/use-in-view", () => ({ useInView: inView }));
+vi.mock("@/hooks/use-in-view", () => ({ useInView: () => true }));
 
 const mk = (id: string, custom_props?: Record<string, string>) =>
 	buildPaperRow({
@@ -83,7 +81,6 @@ function find<T extends HTMLElement = HTMLElement>(
 const click = async (scope: ParentNode, selector: string) =>
 	act(async () => find(scope, selector).click());
 
-const saveProperty = vi.spyOn(custom, "setPaperCustomProperty");
 const openExternalUrl = vi.spyOn(external, "openExternalUrl");
 
 function Harness({
@@ -143,14 +140,12 @@ describe("LibraryCardView multi-column 3D flip", () => {
 	};
 
 	beforeEach(() => {
-		inView.mockReturnValue(true);
 		localStorage.clear();
 		customPropertiesStore.setState({
 			properties: [stage, note, repo],
 			loading: false,
 			loadedVault: "/test",
 		});
-		saveProperty.mockReset().mockResolvedValue(true);
 		openExternalUrl.mockReset();
 		onPaperClick.mockReset();
 		drag.onPaperDragStart.mockReset();
@@ -248,10 +243,15 @@ describe("LibraryCardView multi-column 3D flip", () => {
 
 		// Compact select field lives in <dl>, block text fields below.
 		const dl = find(filledCard, "[data-card-back] dl");
+		expect(dl.querySelector("button")).toBeNull();
 		expect(dl.textContent).toContain("Stage");
 		expect(dl.textContent).toContain("Core Read");
 
 		const back = find(filledCard, "[data-card-back]");
+		expect(
+			back.querySelector("input,textarea,[contenteditable=true]"),
+		).toBeNull();
+
 		expect(back.textContent).toContain("First line\nSecond line");
 
 		// Standalone URL opens externally without opening the paper.
@@ -265,7 +265,7 @@ describe("LibraryCardView multi-column 3D flip", () => {
 		);
 		expect(onPaperClick).not.toHaveBeenCalled();
 
-		// Empty card hides all empty fields and shows the empty state with edit entry.
+		// Empty card hides all empty fields and shows the empty state.
 		const emptyFlip = find(emptyCard, "[data-card-front] [data-card-flip]");
 		await act(async () => emptyFlip.click());
 		expect(find(emptyCard, "[data-card-back]").textContent).toContain(
@@ -291,63 +291,19 @@ describe("LibraryCardView multi-column 3D flip", () => {
 		expect(restoredCards[0].querySelector("[data-card-flip]")).toBeNull();
 	});
 
-	it("edits select options and multiline text in place, including empty fields, and preserves editors offscreen", async () => {
-		await renderHarness();
+	it("clearing the last field resets a manually flipped card", async () => {
+		const [card] = await renderHarness();
 		await openConfigurator();
-		await toggleField("Stage");
 		await toggleField("Note");
-
-		const [filledCard, emptyCard] = [
-			...el.querySelectorAll<HTMLLIElement>("li[data-library-paper]"),
-		];
-		await click(filledCard, "[data-card-front] [data-card-flip]");
-
-		// Direct select option edit from compact row.
-		await click(filledCard, '[data-card-back] button[aria-label="Stage"]');
-		const laterOption = [
-			...document.body.querySelectorAll<HTMLButtonElement>(
-				'[role="dialog"] button',
-			),
-		].find((btn) => btn.textContent?.trim() === "Later");
-		expect(laterOption).toBeDefined();
-		await act(async () => laterOption?.click());
-		expect(saveProperty).toHaveBeenCalledWith("papers/filled", "p_stage", "o2");
-		expect(onPaperClick).not.toHaveBeenCalled();
-
-		// Edit empty card via edit mode so empty fields become fillable.
-		await click(emptyCard, "[data-card-front] [data-card-flip]");
-		await click(emptyCard, "[data-card-edit]");
-		const addBtn = [
-			...find(emptyCard, "[data-card-back]").querySelectorAll("button"),
-		].find((b) => b.textContent?.includes("papersLibrary.cardBackAddValue"));
-		expect(addBtn).toBeDefined();
-		await act(async () => addBtn?.click());
-
-		const textarea = find<HTMLTextAreaElement>(emptyCard, "textarea");
-		textarea.value = "line 1\nline 2";
-
-		// Scrolling away keeps the active editor mounted.
-		inView.mockReturnValue(false);
-		await renderHarness();
-		expect(textarea.isConnected).toBe(true);
-
-		await act(async () =>
-			textarea.dispatchEvent(
-				new KeyboardEvent("keydown", {
-					key: "Enter",
-					ctrlKey: true,
-					bubbles: true,
-				}),
-			),
-		);
-		expect(saveProperty).toHaveBeenCalledWith(
-			"papers/empty",
-			"p_note",
-			"line 1\nline 2",
-		);
+		await click(card, "[data-card-front] [data-card-flip]");
+		expect(card.hasAttribute("data-flipped")).toBe(true);
+		await toggleField("Note");
+		expect(card.querySelector("[data-card-flip]")).toBeNull();
+		await toggleField("Note");
+		expect(card.hasAttribute("data-flipped")).toBe(false);
 	});
 
-	it("applies flip-all group actions over manual flips and keeps back read-only without local vault", async () => {
+	it("applies flip-all group actions over manual flips", async () => {
 		await renderHarness();
 		await openConfigurator();
 		await toggleField("Note");
@@ -364,23 +320,7 @@ describe("LibraryCardView multi-column 3D flip", () => {
 		await click(card, "[data-card-back] [data-card-flip]");
 		expect(el.querySelectorAll("[data-flipped]")).toHaveLength(1);
 
-		const second = el.querySelectorAll<HTMLLIElement>(
-			"li[data-library-paper]",
-		)[1];
-		await click(second, "[data-card-edit]");
-		expect(second.querySelector("textarea")).not.toBeNull();
 		await renderHarness({ showBacks: false, flipSeq: 2 });
-		expect(second.querySelector("textarea")).toBeNull();
-		expect(find(second, "[data-card-edit]").getAttribute("aria-pressed")).toBe(
-			"false",
-		);
 		expect(el.querySelectorAll("[data-flipped]")).toHaveLength(0);
-
-		// Focusing the editor closed the field picker. Reopen it for the read-only vault.
-		const roCards = await renderHarness({ vaultPath: null });
-		await openConfigurator();
-		await toggleField("Note");
-		await click(roCards[0], "[data-card-front] [data-card-flip]");
-		expect(roCards[0].querySelector("[data-card-edit]")).toBeNull();
 	});
 });

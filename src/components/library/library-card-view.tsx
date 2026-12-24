@@ -57,7 +57,6 @@ import type { PaperMetadata } from "@/lib/paper";
 import {
 	type CustomProperty,
 	customPropertiesStore,
-	propertyType,
 } from "@/lib/paper/custom-properties-store";
 import { loadLibraryThumbnail } from "@/lib/pdf/library-thumbnail";
 import { notifyError } from "@/lib/platform/notify";
@@ -70,7 +69,7 @@ import { presentAgentComposer } from "@/lib/workspace/agent/composer-focus";
 import { broadcastAgentAttachContext } from "@/lib/workspace/agent/context-attach";
 
 const gridClass =
-	"grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-x-4 gap-y-5";
+	"grid grid-cols-[repeat(auto-fill,minmax(min(100%,var(--card-min,13rem)),1fr))] gap-x-4 gap-y-5";
 const cardSurfaceClass = "group relative isolate min-w-0";
 const cardIconClass =
 	"cursor-pointer rounded-full border border-border/60 bg-popover/90 text-popover-foreground shadow-raised backdrop-blur-md hover:bg-popover focus-visible:border-ring motion-reduce:transition-none";
@@ -80,7 +79,7 @@ const cardControlClass = cn(
 );
 const flipButtonBaseClass = cn(
 	cardIconClass,
-	"absolute right-2 bottom-2 z-10 flex size-7 items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 after:absolute after:-inset-2 after:rounded-full after:content-['']",
+	"absolute right-2.5 bottom-2.5 z-10 flex size-8 items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 after:absolute after:-inset-1.5 after:rounded-full after:content-['']",
 );
 const selectedControlClass =
 	"border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground";
@@ -222,8 +221,8 @@ export function CardFieldsConfigurator({ fields }: { fields: CardBackFields }) {
 					</span>
 				</Button>
 			</PopoverTrigger>
-			<PopoverContent align="end" className="w-56 p-2">
-				<div className="mb-1.5 flex items-center justify-between gap-2 px-1.5 pt-0.5">
+			<PopoverContent align="end" className="w-56 rounded-2xl p-2 shadow-xl">
+				<div className="mb-1.5 flex items-center justify-between gap-2 whitespace-nowrap px-1.5 pt-0.5">
 					<span className="font-medium text-[11px] text-muted-foreground">
 						{t("papersLibrary.cardFieldsHeading")}
 					</span>
@@ -256,7 +255,7 @@ export function CardFieldsConfigurator({ fields }: { fields: CardBackFields }) {
 								data-card-field-option
 								aria-pressed={checked}
 								onClick={() => fields.toggle(prop.id)}
-								className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent"
+								className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-2 text-left text-[13px] transition-colors hover:bg-accent"
 							>
 								<span className="min-w-0 truncate">{prop.name}</span>
 								<span
@@ -522,10 +521,11 @@ const PaperCard = memo(function PaperCard({
 		vaultPath && paper.path && paper.has_pdf !== false
 			? joinVaultPath(vaultPath, paper.path)
 			: null;
-	const canEdit = Boolean(
-		vaultPath && paper.path && !isRemoteVaultHandle(vaultPath),
-	);
 	const flipEnabled = selectedProperties.length > 0;
+	const coverClass = cn(
+		"aspect-[4/3]",
+		flipEnabled ? "rounded-[18px]" : "rounded-xl",
+	);
 
 	const ref = useRef<HTMLLIElement>(null);
 	const card3dRef = useRef<HTMLDivElement>(null);
@@ -538,15 +538,7 @@ const PaperCard = memo(function PaperCard({
 		value: boolean;
 	} | null>(null);
 	const [menuOpen, setMenuOpen] = useState(false);
-	const [editingBack, setEditingBack] = useState(false);
-	const [editingPropId, setEditingPropId] = useState<string | null>(null);
-	const [selectOpen, setSelectOpen] = useState(false);
 	const [focused, setFocused] = useState(false);
-
-	const activeEditingPropId =
-		editingPropId && selectedProperties.some((p) => p.id === editingPropId)
-			? editingPropId
-			: null;
 
 	useEffect(() => {
 		return () => {
@@ -554,21 +546,13 @@ const PaperCard = memo(function PaperCard({
 		};
 	}, []);
 
-	const editing = editingBack || activeEditingPropId !== null || selectOpen;
-	// Keep focused controls, open menus, and active editors mounted offscreen.
-	const mounted = inView || editing || focused || menuOpen;
+	const mounted = inView || focused || menuOpen;
 	const manualFlip = override?.key === groupKey ? override.value : undefined;
 	const flipped = flipEnabled && mounted && (manualFlip ?? showBacks);
 
-	// A group flip must close editors just like an individual flip.
 	useEffect(() => {
 		if (!flipEnabled) setOverride(null);
 		if (flipped) setMenuOpen(false);
-		else {
-			setEditingBack(false);
-			setEditingPropId(null);
-			setSelectOpen(false);
-		}
 	}, [flipped, flipEnabled]);
 
 	const handleFlipClick = (e: MouseEvent<HTMLButtonElement>) => {
@@ -584,28 +568,6 @@ const PaperCard = memo(function PaperCard({
 			}, 540);
 		}
 		setOverride({ key: groupKey, value: !flipped });
-	};
-
-	const handleStartEditBack = () => {
-		if (!canEdit) return;
-		setEditingBack(true);
-		// If only one text property is selected, jump straight into its editor.
-		if (
-			selectedProperties.length === 1 &&
-			propertyType(selectedProperties[0]) === "text"
-		) {
-			setEditingPropId(selectedProperties[0].id);
-		}
-	};
-
-	const handleToggleEditBack = (e: MouseEvent<HTMLButtonElement>) => {
-		e.stopPropagation();
-		if (editingBack || activeEditingPropId !== null) {
-			setEditingBack(false);
-			setEditingPropId(null);
-		} else {
-			handleStartEditBack();
-		}
 	};
 
 	const handleBlur = (e: FocusEvent<HTMLLIElement>) => {
@@ -640,12 +602,12 @@ const PaperCard = memo(function PaperCard({
 			onDragEnd={cardDrag?.onPaperDragEnd}
 		>
 			{mounted ? (
-				<div className="relative aspect-[4/3] w-full [perspective:1200px]">
+				<div className={cn("relative w-full [perspective:1200px]", coverClass)}>
 					<div
 						ref={card3dRef}
 						data-menu-open={menuOpen ? "" : undefined}
 						className={cn(
-							"relative size-full rounded-xl [transform-style:preserve-3d] motion-safe:transition-transform motion-safe:duration-[520ms] motion-safe:ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+							"relative size-full rounded-[inherit] [transform-style:preserve-3d] motion-safe:transition-transform motion-safe:duration-[520ms] motion-safe:ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
 							flipEnabled &&
 								"motion-safe:[&:not([data-flipping]):not([data-menu-open]):has([data-flip-trigger]:hover)]:duration-300",
 							flipped
@@ -667,11 +629,12 @@ const PaperCard = memo(function PaperCard({
 								onPaperClick(event, paper);
 							}}
 							className={cn(
-								"absolute inset-0 cursor-pointer select-none rounded-xl bg-muted/40 [backface-visibility:hidden] [-webkit-backface-visibility:hidden] [transform:translateZ(1px)] transition-shadow duration-200 group-hover:shadow-raised",
+								"absolute inset-0 cursor-pointer select-none rounded-[inherit] bg-muted/40 [backface-visibility:hidden] [-webkit-backface-visibility:hidden] [transform:translateZ(1px)] transition-shadow duration-200 group-hover:shadow-raised",
+								flipEnabled && "shadow-[0_3px_12px_rgb(0_0_0/0.06)]",
 								flipped && "pointer-events-none",
 							)}
 						>
-							<div className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-xl">
+							<div className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-[inherit]">
 								{path ? (
 									<PdfThumbnail
 										key={paper.updated_at}
@@ -716,7 +679,6 @@ const PaperCard = memo(function PaperCard({
 							) : null}
 						</div>
 
-						{/* Back face: Apple inspector custom properties + bottom-right controls */}
 						{flipEnabled ? (
 							<div
 								data-card-back
@@ -724,7 +686,7 @@ const PaperCard = memo(function PaperCard({
 								aria-hidden={!flipped}
 								onClick={(e) => e.stopPropagation()}
 								className={cn(
-									"absolute inset-0 flex flex-col overflow-hidden rounded-xl border border-border/70 bg-card text-card-foreground shadow-xs [backface-visibility:hidden] [-webkit-backface-visibility:hidden] [transform:rotateY(180deg)_translateZ(1px)]",
+									"absolute inset-0 flex flex-col overflow-hidden rounded-[inherit] border border-border/60 bg-muted/30 text-card-foreground shadow-[0_4px_16px_rgb(0_0_0/0.05)] dark:bg-card dark:shadow-raised [backface-visibility:hidden] [-webkit-backface-visibility:hidden] [transform:rotateY(180deg)_translateZ(1px)]",
 									!flipped && "pointer-events-none",
 								)}
 							>
@@ -732,44 +694,7 @@ const PaperCard = memo(function PaperCard({
 									paper={paper}
 									selectedProperties={selectedProperties}
 									flipped={flipped}
-									canEdit={canEdit}
-									editingBack={editingBack}
-									editingPropId={activeEditingPropId}
-									onStartEditBack={handleStartEditBack}
-									onEditProp={setEditingPropId}
-									onSelectPopoverOpenChange={setSelectOpen}
 								/>
-								{canEdit ? (
-									<button
-										type="button"
-										data-card-edit
-										onClick={handleToggleEditBack}
-										title={t(
-											editingBack || activeEditingPropId !== null
-												? "papersLibrary.cardBackDone"
-												: "papersLibrary.cardBackEdit",
-										)}
-										aria-label={t(
-											editingBack || activeEditingPropId !== null
-												? "papersLibrary.cardBackDone"
-												: "papersLibrary.cardBackEdit",
-										)}
-										aria-pressed={editingBack || activeEditingPropId !== null}
-										className={cn(
-											cardIconClass,
-											"absolute right-11 bottom-2 z-10 flex size-7 items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95",
-											editingBack || activeEditingPropId !== null
-												? "border-primary bg-primary text-primary-foreground opacity-100 hover:bg-primary/90"
-												: "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
-										)}
-									>
-										{editingBack || activeEditingPropId !== null ? (
-											<Check className="size-3.5" aria-hidden />
-										) : (
-											<Pencil className="size-3.5" aria-hidden />
-										)}
-									</button>
-								) : null}
 								<button
 									type="button"
 									data-flip-trigger
@@ -790,10 +715,7 @@ const PaperCard = memo(function PaperCard({
 					</div>
 				</div>
 			) : (
-				<div
-					aria-hidden
-					className="aspect-[4/3] w-full rounded-xl bg-muted/40"
-				/>
+				<div aria-hidden className={cn("w-full bg-muted/40", coverClass)} />
 			)}
 			<button
 				type="button"
@@ -1006,7 +928,13 @@ export function LibraryCardView({
 					{folders.length > 0 ? (
 						<h2 className={sectionHeadingClass}>{t("papersLibrary.title")}</h2>
 					) : null}
-					<ul className={gridClass}>
+					<ul
+						className={cn(
+							gridClass,
+							selectedProperties.length > 0 &&
+								"[--card-min:20rem] gap-x-6 gap-y-8",
+						)}
+					>
 						{rows.map((row, index) => {
 							const key = paperSelectionKey(row.paper);
 							return (

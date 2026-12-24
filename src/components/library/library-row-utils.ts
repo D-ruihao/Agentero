@@ -6,7 +6,6 @@
 import type { ReactNode } from "react";
 import type { PaperLibraryRow, PaperMetadata } from "@/lib/paper";
 import {
-	type CustomProperty,
 	customPropertiesStore,
 	propertyType,
 } from "@/lib/paper/custom-properties-store";
@@ -57,17 +56,6 @@ export function isMissingLocalPdf(p: PaperLibraryRow): boolean {
 export function addedDate(value: string | undefined): Date | null {
 	const timestamp = value?.trim() ? Date.parse(value) : Number.NaN;
 	return Number.isFinite(timestamp) ? new Date(timestamp) : null;
-}
-
-/** Visible string for a custom property: raw text or resolved select option name. */
-export function propertyLabel(
-	paper: Pick<PaperMetadata, "custom_props">,
-	prop: CustomProperty,
-): string {
-	const raw = paper.custom_props?.[prop.id] ?? "";
-	return propertyType(prop) === "text"
-		? raw
-		: (prop.options.find((o) => o.id === raw)?.name ?? "");
 }
 
 /** Precomputed per-paper keys so sort/filter avoid O(n log n) re-coerce. */
@@ -151,7 +139,14 @@ export function buildPaperRow(p: PaperLibraryRow): PaperRow {
 	};
 	const customProps = customPropertiesStore.getState().properties;
 	for (const prop of customProps) {
-		row.sort[`prop:${prop.id}`] = propertyLabel(p, prop).toLocaleLowerCase();
+		const raw = p.custom_props?.[prop.id];
+		// Select stores an option id, text stores the raw text: resolve both to
+		// the string the user actually sees before sorting.
+		const label =
+			propertyType(prop) === "text"
+				? (raw ?? "")
+				: (prop.options.find((o) => o.id === raw)?.name ?? "");
+		row.sort[`prop:${prop.id}`] = label.toLocaleLowerCase();
 	}
 	paperRowCache.set(p, row);
 	return row;

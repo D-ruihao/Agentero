@@ -220,10 +220,7 @@ pub struct CreatePropertyResult {
     pub file_write_failed: bool,
 }
 
-/// Upper bound on an Extra key length so freeform prose lines with a colon are
-/// not mistaken for key-value entries.
 const EXTRA_KEY_MAX_CHARS: usize = 64;
-const EXTRA_KEY_MAX_WORDS: usize = 4;
 
 /// Parse one clear single-line `Key: Value` entry from Zotero's `extra` field.
 /// Splits on the first colon so colons inside the value survive unchanged.
@@ -234,28 +231,11 @@ pub fn parse_extra_line(line: &str) -> Option<(&str, &str)> {
         return None;
     }
     let key = raw_key.trim();
-    let char_count = key.chars().count();
-    if char_count == 0 || char_count > EXTRA_KEY_MAX_CHARS {
-        return None;
-    }
-    if key.contains('\t')
-        || key.chars().all(|c| c.is_ascii_digit())
+    if key.chars().count() > EXTRA_KEY_MAX_CHARS
+        || !key.starts_with(char::is_alphanumeric)
         || !key.chars().any(char::is_alphabetic)
+        || key.chars().any(char::is_control)
     {
-        return None;
-    }
-    let first = key.chars().next()?;
-    let last = key.chars().last()?;
-    if !first.is_alphanumeric() || !last.is_alphanumeric() {
-        return None;
-    }
-    if !key
-        .chars()
-        .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | ';'))
-    {
-        return None;
-    }
-    if key.split_whitespace().count() > EXTRA_KEY_MAX_WORDS {
         return None;
     }
     Some((key, raw_value.trim()))
@@ -411,66 +391,67 @@ pub fn create_property_with_extra(
         let mut skipped_too_long_count = 0;
 
         if let Some(target_key_lower) = import_key.as_deref() {
-            let candidates: Vec<(String, String, Option<String>)> = {
-                let mut stmt = tx
-                    .prepare(
-                        "SELECT path, extra, custom_props_json \
-                         FROM papers \
-                         WHERE extra IS NOT NULL AND extra != ''",
-                    )
-                    .map_err(AppError::from)?;
-                let rows = stmt
-                    .query_map([], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, Option<String>>(2)?,
-                        ))
-                    })
-                    .map_err(AppError::from)?;
-                rows.collect::<Result<Vec<_>, _>>()
-                    .map_err(AppError::from)?
-            };
-
+            // Page by the immutable primary key without splitting the import transaction.
+            let mut read = tx.prepare(
+                "SELECT path, extra, custom_props_json FROM papers
+                 WHERE path > ?1 AND extra IS NOT NULL AND extra != ''
+                 ORDER BY path LIMIT 256",
+            )?;
             let mut update_stmt = tx
                 .prepare(
                     "UPDATE papers SET custom_props_json = ?1, updated_at = ?2 WHERE path = ?3",
                 )
                 .map_err(AppError::from)?;
 
-            for (path, extra, custom_props_json) in candidates {
-                let fields = extra_fields(&extra);
-                let Some((_, value)) = fields.get(target_key_lower) else {
-                    continue;
+            let mut after = String::new();
+            loop {
+                let batch = read
+                    .query_map([&after], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                        ))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                let Some((last, _, _)) = batch.last() else {
+                    break;
                 };
-                match value {
-                    ExtraValue::Empty => {}
-                    ExtraValue::Duplicate => {
-                        skipped_duplicate_count += 1;
-                    }
-                    ExtraValue::TooLong => {
-                        skipped_too_long_count += 1;
-                    }
-                    ExtraValue::Value(value) => {
-                        let mut map: HashMap<String, String> = match custom_props_json
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                        {
-                            Some(raw) => serde_json::from_str(raw).map_err(|e| {
-                                AppError::message(format!(
-                                    "failed to parse custom_props_json for {path}: {e}"
-                                ))
-                            })?,
-                            None => HashMap::new(),
-                        };
-                        map.insert(new_prop.id.clone(), (*value).to_owned());
-                        let next_json = serde_json::to_string(&map)
-                            .map_err(|e| AppError::message(e.to_string()))?;
-                        update_stmt
-                            .execute(params![next_json, now, path])
-                            .map_err(AppError::from)?;
-                        imported_count += 1;
+                after.clone_from(last);
+                for (path, extra, custom_props_json) in batch {
+                    let fields = extra_fields(&extra);
+                    let Some((_, value)) = fields.get(target_key_lower) else {
+                        continue;
+                    };
+                    match value {
+                        ExtraValue::Empty => {}
+                        ExtraValue::Duplicate => {
+                            skipped_duplicate_count += 1;
+                        }
+                        ExtraValue::TooLong => {
+                            skipped_too_long_count += 1;
+                        }
+                        ExtraValue::Value(value) => {
+                            let mut map: HashMap<String, String> = match custom_props_json
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            {
+                                Some(raw) => serde_json::from_str(raw).map_err(|e| {
+                                    AppError::message(format!(
+                                        "failed to parse custom_props_json for {path}: {e}"
+                                    ))
+                                })?,
+                                None => HashMap::new(),
+                            };
+                            map.insert(new_prop.id.clone(), (*value).to_owned());
+                            let next_json = serde_json::to_string(&map)
+                                .map_err(|e| AppError::message(e.to_string()))?;
+                            update_stmt
+                                .execute(params![next_json, now, path])
+                                .map_err(AppError::from)?;
+                            imported_count += 1;
+                        }
                     }
                 }
             }
@@ -975,9 +956,10 @@ mod tests {
         assert_eq!(parse_extra_line("https://example.com/a:b"), None);
         assert_eq!(parse_extra_line("12:30"), None);
         assert_eq!(
-            parse_extra_line("This is a long freeform sentence with too many words: value"),
-            None
+            parse_extra_line("Notes on the main result (中文): summary"),
+            Some(("Notes on the main result (中文)", "summary"))
         );
+        assert_eq!(parse_extra_line(&format!("{}: x", "a".repeat(65))), None);
         assert_eq!(parse_extra_line("no colon here"), None);
 
         let dir = tempdir().unwrap();
@@ -1174,8 +1156,14 @@ mod tests {
             Some("remark: boom"),
             HashMap::new(),
         );
-        // Corrupt custom_props_json on the second paper to force mid-batch failure.
+        // Put the corrupt row on the next page to exercise cross-page rollback.
         with_catalog(vault, |conn| {
+            conn.execute(
+                "WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 255)
+                 INSERT INTO papers(path, id, type, title, extra, added_at, updated_at)
+                 SELECT 'papers/p1-' || i, i, 'article', 'test', 'other: x', '', '' FROM seq",
+                [],
+            )?;
             conn.execute(
                 "UPDATE papers SET custom_props_json = '{bad json' WHERE path = 'papers/p2'",
                 [],

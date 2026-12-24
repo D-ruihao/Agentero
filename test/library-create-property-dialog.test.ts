@@ -24,6 +24,7 @@ vi.mock("@/lib/paper/custom-properties-store", () => ({
 let root: Root;
 let container: HTMLDivElement;
 
+const createLabel = "papersLibrary.customProperties.createOption";
 const buttons = () => [...document.body.querySelectorAll("button")];
 const byLabel = (label: string) =>
 	buttons().find((b) => b.textContent?.trim() === label);
@@ -75,7 +76,7 @@ afterEach(async () => {
 describe("CreatePropertyDialog", () => {
 	it("defaults to Select", async () => {
 		await act(async () => setInputValue("Priority"));
-		await click(byLabel("common.create"));
+		await click(byLabel(createLabel));
 		expect(createCustomProperty).toHaveBeenCalledWith(
 			"Priority",
 			"select",
@@ -91,7 +92,7 @@ describe("CreatePropertyDialog", () => {
 		expect(
 			document.body.querySelector("#create-property-extra-source"),
 		).toBeNull();
-		await click(byLabel("common.create"));
+		await click(byLabel(createLabel));
 		expect(createCustomProperty).toHaveBeenCalledWith(
 			"Lab Note",
 			"text",
@@ -137,7 +138,7 @@ describe("CreatePropertyDialog", () => {
 			"papersLibrary.customProperties.extraSourceDuplicates",
 		);
 
-		await click(byLabel("common.create"));
+		await click(byLabel(createLabel));
 		expect(createCustomProperty).toHaveBeenCalledWith(
 			"简记",
 			"text",
@@ -177,10 +178,10 @@ describe("CreatePropertyDialog", () => {
 	});
 
 	it("keeps Create disabled until a name is typed", async () => {
-		expect(byLabel("common.create")?.disabled).toBe(true);
+		expect(byLabel(createLabel)?.disabled).toBe(true);
 		await act(async () => setInputValue("  "));
-		expect(byLabel("common.create")?.disabled).toBe(true);
+		expect(byLabel(createLabel)?.disabled).toBe(true);
 		await act(async () => setInputValue("Name"));
-		expect(byLabel("common.create")?.disabled).toBe(false);
+		expect(byLabel(createLabel)?.disabled).toBe(false);
 	});
 });
