@@ -121,7 +121,7 @@ export function CreatePropertyDialog({
 						)}
 					</DialogDescription>
 				</DialogHeader>
-				<div className="flex flex-col gap-2.5 py-2">
+				<div className="flex min-w-0 flex-col gap-2.5 py-2">
 					<Input
 						disabled={submitting}
 						value={name}
@@ -201,6 +201,10 @@ export function CreatePropertyDialog({
 							</Select>
 							{selectedExtra ? (
 								<div className="rounded-md bg-muted/45 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+									<p className="mb-1 truncate text-foreground text-xs">
+										{t("papersLibrary.customProperties.extraSourceSample")}{" "}
+										{selectedExtra.sample}
+									</p>
 									<p>
 										{t("papersLibrary.customProperties.extraSourceHint", {
 											key: selectedExtra.key,

@@ -208,6 +208,7 @@ pub struct ExtraFieldSummary {
     pub key: String,
     pub paper_count: usize,
     pub duplicate_count: usize,
+    pub sample: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
@@ -289,10 +290,19 @@ pub fn list_extra_fields(vault_root: &Path) -> Result<Vec<ExtraFieldSummary>, Ap
                     key: display_key.to_string(),
                     paper_count: 0,
                     duplicate_count: 0,
+                    sample: String::new(),
                 });
                 match value {
                     ExtraValue::Duplicate => item.duplicate_count += 1,
-                    ExtraValue::Value(_) => item.paper_count += 1,
+                    ExtraValue::Value(value) => {
+                        if item.paper_count == 0 {
+                            item.sample = value.chars().take(100).collect();
+                            if item.sample.len() < value.len() {
+                                item.sample.push('…');
+                            }
+                        }
+                        item.paper_count += 1;
+                    }
                     _ => {}
                 }
             }
@@ -970,7 +980,10 @@ mod tests {
             vault,
             "papers/p1",
             "p1",
-            Some("remark: first: note\r\nTL;DR: concise summary\r\nhttps://example.com"),
+            Some(&format!(
+                "remark: first: note\r\nTL;DR: {}\r\nhttps://example.com",
+                "文".repeat(101)
+            )),
             HashMap::new(),
         );
         insert_test_paper_with_extra(
@@ -996,11 +1009,13 @@ mod tests {
                     key: "remark".into(),
                     paper_count: 2,
                     duplicate_count: 1,
+                    sample: "first: note".into(),
                 },
                 ExtraFieldSummary {
                     key: "TL;DR".into(),
                     paper_count: 2,
                     duplicate_count: 0,
+                    sample: format!("{}…", "文".repeat(100)),
                 },
             ]
         );
@@ -1046,6 +1061,7 @@ mod tests {
             .find(|field| field.key.eq_ignore_ascii_case("remark"))
             .unwrap();
         assert_eq!((preview.paper_count, preview.duplicate_count), (1, 1));
+        assert_eq!(preview.sample, "核心结论: A:B");
 
         // Select properties cannot import from Extra.
         assert!(

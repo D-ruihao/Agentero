@@ -5085,6 +5085,7 @@ export type ExtraFieldSummary = {
 	key: string,
 	paperCount: number,
 	duplicateCount: number,
+	sample: string,
 };
 
 export type FeedItem = FeedItem_Serialize | FeedItem_Deserialize;

@@ -104,8 +104,8 @@ describe("CreatePropertyDialog", () => {
 
 	it("offers optional Extra field sources for Text properties with default empty and passes the chosen key", async () => {
 		listVaultExtraFields.mockResolvedValue([
-			{ key: "remark", paperCount: 4, duplicateCount: 1 },
-			{ key: "TL;DR", paperCount: 2, duplicateCount: 0 },
+			{ key: "remark", paperCount: 4, duplicateCount: 1, sample: "核心结论" },
+			{ key: "TL;DR", paperCount: 2, duplicateCount: 0, sample: "摘要内容" },
 		]);
 		await act(async () => setInputValue("简记"));
 		await click(byLabel("papersLibrary.customProperties.typeText"));
@@ -119,6 +119,7 @@ describe("CreatePropertyDialog", () => {
 		);
 
 		// Open the Radix select menu and choose the first Extra field.
+		expect(document.body.textContent).not.toContain("核心结论");
 		await act(async () => {
 			trigger?.dispatchEvent(
 				new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
@@ -129,6 +130,8 @@ describe("CreatePropertyDialog", () => {
 		];
 		expect(options.length).toBeGreaterThanOrEqual(3);
 		await click(options[1]);
+		expect(document.body.textContent).toContain("核心结论");
+		expect(document.body.textContent).not.toContain("摘要内容");
 
 		// One-time scope and duplicate warnings appear before creation.
 		expect(document.body.textContent).toContain(
