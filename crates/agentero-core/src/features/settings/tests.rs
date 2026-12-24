@@ -1012,8 +1012,7 @@ fn normalize_reconciles_library_columns() {
             "tags",
             "id",
             "citations",
-            "addedAt",
-            "remark"
+            "addedAt"
         ]
     );
     // Title forced visible even though stored hidden; non-date drops date_format.

@@ -44,8 +44,7 @@ export type BuiltinLibraryColumnKey =
 	| "tags"
 	| "id"
 	| "citations"
-	| "progress"
-	| "remark";
+	| "progress";
 
 /** Sortable / customizable columns in the papers Library table, including custom properties. */
 export type LibraryColumnKey = BuiltinLibraryColumnKey | `prop:${string}`;
@@ -76,15 +75,11 @@ export const LIBRARY_COLUMN_KEYS: LibraryColumnKey[] = [
 	"id",
 	"citations",
 	"addedAt",
-	"remark",
 ];
 
-/** Keep the existing layout; users can enable the added-date or remark column. */
+/** Keep the existing layout; users can enable the added-date column. */
 export const DEFAULT_LIBRARY_COLUMNS: LibraryColumnPref[] =
-	LIBRARY_COLUMN_KEYS.map((key) => ({
-		key,
-		visible: key !== "addedAt" && key !== "remark",
-	}));
+	LIBRARY_COLUMN_KEYS.map((key) => ({ key, visible: key !== "addedAt" }));
 
 /**
  * How Agentero responds to agent permission escalations.

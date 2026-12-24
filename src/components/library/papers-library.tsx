@@ -15,9 +15,9 @@ import {
 	FileUp,
 	FolderInput,
 	FolderPlus,
+	Layers,
 	ListFilter,
 	RefreshCw,
-	RotateCw,
 	Upload,
 	WandSparkles,
 } from "lucide-react";
@@ -34,7 +34,11 @@ import { useLibraryHeatmap } from "@/components/library/hooks/use-library-heatma
 import { useLibraryMarquee } from "@/components/library/hooks/use-library-marquee";
 import { useLibraryPreview } from "@/components/library/hooks/use-library-preview";
 import { useLibrarySelection } from "@/components/library/hooks/use-library-selection";
-import { LibraryCardView } from "@/components/library/library-card-view";
+import {
+	CardFieldsConfigurator,
+	LibraryCardView,
+	useCardBackFields,
+} from "@/components/library/library-card-view";
 import { resolveColumnWidths } from "@/components/library/library-column-widths";
 import { getColumnMeta } from "@/components/library/library-columns";
 import { LibraryCopyDialog } from "@/components/library/library-copy-dialog";
@@ -304,7 +308,14 @@ export function PapersLibrary({
 		}
 	});
 	const showCards = mode === "cards";
+	const cardBackFields = useCardBackFields(vaultPath);
 	const [showBacks, setShowBacks] = useState(false);
+	const [flipSeq, setFlipSeq] = useState(0);
+	useEffect(() => {
+		if (!cardBackFields.enabled && showBacks) {
+			setShowBacks(false);
+		}
+	}, [cardBackFields.enabled, showBacks]);
 	const flipLabel = t(
 		showBacks ? "papersLibrary.showAllCovers" : "papersLibrary.showAllBacks",
 	);
@@ -1104,7 +1115,7 @@ export function PapersLibrary({
 	);
 
 	const handleCardClick = useCallback(
-		(event: MouseEvent<HTMLButtonElement>, paper: PaperMetadata) => {
+		(event: MouseEvent<HTMLElement>, paper: PaperMetadata) => {
 			if (cardDrag?.didJustDrag()) return;
 			if (selectionActive || event.shiftKey || event.metaKey || event.ctrlKey) {
 				selectRow(paperSelectionKey(paper), { shift: event.shiftKey });
@@ -1410,7 +1421,9 @@ export function PapersLibrary({
 					</div>
 				) : !empty ? (
 					<LibraryCardView
+						selectedProperties={cardBackFields.selectedProperties}
 						showBacks={showBacks}
+						flipSeq={flipSeq}
 						folders={folders}
 						rows={rows}
 						vaultPath={vaultPath}
@@ -1759,22 +1772,32 @@ export function PapersLibrary({
 				query={inputValue}
 				onSearch={onQueryChange ? onSearchInputChange : undefined}
 			>
-				{showCards && rows.length > 0 && (
+				{showCards && cardBackFields.hasAvailable ? (
+					<CardFieldsConfigurator fields={cardBackFields} />
+				) : null}
+				{showCards && cardBackFields.enabled && rows.length > 0 ? (
 					<Button
 						type="button"
 						variant="ghost"
-						size="icon-sm"
+						size="xs"
 						title={flipLabel}
 						aria-pressed={showBacks}
 						aria-label={flipLabel}
-						onClick={() => setShowBacks(!showBacks)}
+						className={cn(
+							"gap-1.5",
+							showBacks
+								? "bg-accent/70 text-foreground hover:bg-accent"
+								: "text-muted-foreground",
+						)}
+						onClick={() => {
+							setShowBacks((v) => !v);
+							setFlipSeq((s) => s + 1);
+						}}
 					>
-						<RotateCw
-							aria-hidden
-							className={cn("size-4", showBacks && "text-primary")}
-						/>
+						<Layers aria-hidden className="size-3.5" />
+						<span>{flipLabel}</span>
 					</Button>
-				)}
+				) : null}
 				{!showTable && (availableTags.length > 0 || tagFilterActive) ? (
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>

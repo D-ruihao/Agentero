@@ -435,21 +435,6 @@ export const COLUMN_META = {
 			);
 		},
 	},
-	remark: {
-		labelKey: "papersLibrary.colRemark",
-		widthWeight: 18,
-		headerClassName: "min-w-[140px]",
-		render: (p) => (
-			<td className="min-w-0 max-w-0 overflow-hidden px-3 py-2.5">
-				<TextCell
-					paperPath={p.path}
-					property={null}
-					disabled={isRemoteVaultHandle(getVaultPath())}
-					value={extractPaperRemark(p.extra)}
-				/>
-			</td>
-		),
-	},
 } as const satisfies Record<BuiltinLibraryColumnKey, ColumnDef>;
 
 export { SortIcon };
@@ -461,9 +446,6 @@ import {
 	propertyType,
 } from "@/lib/paper/custom-properties-store";
 
-import { extractPaperRemark } from "@/lib/paper/library-store";
-import { isRemoteVaultHandle } from "@/lib/vault/remote/remote-vault";
-import { getVaultPath } from "@/lib/vault/store";
 export function getColumnMeta(key: SortKey): ColumnDef {
 	if (Object.hasOwn(COLUMN_META, key)) {
 		return COLUMN_META[key as BuiltinLibraryColumnKey];

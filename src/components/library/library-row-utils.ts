@@ -10,7 +10,6 @@ import {
 	customPropertiesStore,
 	propertyType,
 } from "@/lib/paper/custom-properties-store";
-import { extractPaperRemark } from "@/lib/paper/library-store";
 import { publicationDateSortKey } from "@/lib/paper/publication-date";
 import type { ReadingHeatmap } from "@/lib/paper/reading-heatmap";
 import type { PaperReadingProgress } from "@/lib/paper/reading-progress";
@@ -148,7 +147,6 @@ export function buildPaperRow(p: PaperLibraryRow): PaperRow {
 				.join(", ")
 				.toLocaleLowerCase(),
 			citations: p.citation_count ?? Number.NEGATIVE_INFINITY,
-			remark: extractPaperRemark(p.extra).toLocaleLowerCase(),
 		},
 	};
 	const customProps = customPropertiesStore.getState().properties;

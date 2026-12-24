@@ -835,14 +835,13 @@ pub(super) const LIBRARY_COLUMN_KEYS: &[&str] = &[
     "id",
     "citations",
     "addedAt",
-    "remark",
 ];
 pub(super) fn default_library_columns() -> Vec<LibraryColumnPref> {
     LIBRARY_COLUMN_KEYS
         .iter()
         .map(|&key| LibraryColumnPref {
             key: key.to_string(),
-            visible: !matches!(key, "addedAt" | "remark"),
+            visible: key != "addedAt",
             width_rem: None,
             date_format: None,
             show_text: None,

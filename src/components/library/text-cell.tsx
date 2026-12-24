@@ -1,5 +1,5 @@
 /**
- * Inline-editable Text Cell for paper properties and remarks.
+ * Inline-editable Text Cell for custom paper properties.
  *
  * Blur saves. Enter ends single-line edits, Ctrl/Cmd+Enter ends multiline edits.
  * Escape reverts. A blank value clears the assignment. The commit is skipped
@@ -7,9 +7,9 @@
  */
 import { Pencil } from "lucide-react";
 import {
-	type ClipboardEvent,
 	type FocusEvent,
 	type KeyboardEvent,
+	type MouseEvent,
 	useEffect,
 	useRef,
 	useState,
@@ -21,13 +21,10 @@ import {
 	type CustomProperty,
 	setPaperCustomProperty,
 } from "@/lib/paper/custom-properties-store";
-import { setLibraryPaperRemark } from "@/lib/paper/library-store";
-import { notifyError } from "@/lib/platform/notify";
 
 type TextCellProps = {
 	paperPath: string;
-	/** null denotes the built-in remark from Extra. */
-	property: CustomProperty | null;
+	property: CustomProperty;
 	disabled?: boolean;
 	value: string | undefined;
 	className?: string;
@@ -41,12 +38,17 @@ export function TextCellEditor({
 	property,
 	value,
 	multiline = false,
+	placeholder,
+	className,
 	onClose,
-}: TextCellProps & { multiline?: boolean; onClose: () => void }) {
-	const { t } = useTranslation("sidebar");
+}: TextCellProps & {
+	multiline?: boolean;
+	placeholder?: string;
+	onClose: () => void;
+}) {
 	const [original] = useState(value ?? "");
 	// A single-line input would silently strip newlines from existing notes.
-	const useTextarea = property && (multiline || /[\r\n]/.test(original));
+	const useTextarea = multiline || /[\r\n]/.test(original);
 	const cancel = useRef(false);
 	const input = useRef<EditorElement | null>(null);
 	useEffect(() => {
@@ -54,8 +56,9 @@ export function TextCellEditor({
 		input.current?.select();
 	}, []);
 	const props = {
-		"aria-label": property?.name ?? t("papersLibrary.colRemark"),
+		"aria-label": property.name,
 		defaultValue: original,
+		placeholder,
 		ref: (node: EditorElement | null) => {
 			input.current = node;
 		},
@@ -64,9 +67,7 @@ export function TextCellEditor({
 			onClose();
 			if (cancel.current || next === original.replace(/\r\n?/g, "\n").trim())
 				return;
-			if (property)
-				void setPaperCustomProperty(paperPath, property.id, next || null);
-			else void setLibraryPaperRemark(paperPath, next || null, original);
+			void setPaperCustomProperty(paperPath, property.id, next || null);
 		},
 		onKeyDown: (e: KeyboardEvent<EditorElement>) => {
 			e.stopPropagation();
@@ -77,21 +78,16 @@ export function TextCellEditor({
 			e.preventDefault();
 			e.currentTarget.blur();
 		},
-		onPaste: (event: ClipboardEvent<EditorElement>) => {
-			if (!property && /[\r\n]/.test(event.clipboardData.getData("text"))) {
-				event.preventDefault();
-				notifyError(t("papersLibrary.remark_multiline"));
-			}
-		},
-		onClick: (e: React.MouseEvent) => e.stopPropagation(),
-		onDoubleClick: (e: React.MouseEvent) => e.stopPropagation(),
+		onClick: (e: MouseEvent) => e.stopPropagation(),
+		onDoubleClick: (e: MouseEvent) => e.stopPropagation(),
 		className: cn(
 			"w-full min-w-0 rounded-sm border border-ring bg-transparent px-1.5 py-0.5 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring",
-			multiline && "agentero-scroll block h-full resize-none",
+			multiline && "agentero-scroll block min-h-14 resize-none",
+			className,
 		),
 	};
 	return useTextarea ? (
-		<textarea {...props} />
+		<textarea rows={3} {...props} />
 	) : (
 		<input type="text" {...props} />
 	);
@@ -114,7 +110,7 @@ export function TextCell(props: TextCellProps) {
 			}}
 			onDoubleClick={(e) => e.stopPropagation()}
 			title={value || t("papersLibrary.customProperties.editTextValue")}
-			aria-label={property?.name ?? t("papersLibrary.colRemark")}
+			aria-label={property.name}
 			className={cn(
 				EDITABLE_CELL,
 				"group/text cursor-text text-left",

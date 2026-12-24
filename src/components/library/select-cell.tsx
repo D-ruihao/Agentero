@@ -33,6 +33,7 @@ type SelectCellProps = {
 	selectedOptionId: string | undefined;
 	className?: string;
 	trigger?: ReactElement;
+	onOpenChange?: (open: boolean) => void;
 };
 
 export function SelectCell({
@@ -41,6 +42,7 @@ export function SelectCell({
 	selectedOptionId,
 	trigger,
 	className,
+	onOpenChange,
 }: SelectCellProps) {
 	const { t } = useTranslation("sidebar");
 	const allProps = useCustomProperties();
@@ -69,13 +71,18 @@ export function SelectCell({
 		);
 	}, [property.options, search]);
 
+	const setPopoverOpen = (next: boolean) => {
+		setOpen(next);
+		onOpenChange?.(next);
+	};
+
 	const handleSelect = async (
 		e: MouseEvent<HTMLElement>,
 		optId: string | null,
 	) => {
 		e.stopPropagation();
 		await setPaperCustomProperty(paperPath, property.id, optId);
-		setOpen(false);
+		setPopoverOpen(false);
 		setSearch("");
 	};
 
@@ -89,7 +96,7 @@ export function SelectCell({
 			name,
 			selectedColor,
 		);
-		setOpen(false);
+		setPopoverOpen(false);
 		setSearch("");
 		setSelectedColor(null);
 	};
@@ -103,7 +110,7 @@ export function SelectCell({
 	};
 
 	return (
-		<Popover open={open} onOpenChange={setOpen}>
+		<Popover open={open} onOpenChange={setPopoverOpen}>
 			<PopoverTrigger asChild>
 				{trigger ?? (
 					<button

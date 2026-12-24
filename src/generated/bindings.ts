@@ -462,7 +462,9 @@ export const commands = {
 	 */
 	paperCoolpapersImport: (args: CoolPapersImportArgs_Deserialize, options?: InvokeOptions) => typedError<PaperCommitResult_Serialize, ErrorBody_Serialize>(__TAURI_INVOKE("paper_coolpapers_import", { args }, options)),
 	catalogListProperties: (args: CatalogListPropertiesArgs, options?: InvokeOptions) => typedError<CustomProperty_Serialize[], ErrorBody_Serialize>(__TAURI_INVOKE("catalog_list_properties", { args }, options)),
-	catalogCreateProperty: (args: CatalogCreatePropertyArgs_Deserialize, options?: InvokeOptions) => typedError<CustomProperty_Serialize, ErrorBody_Serialize>(__TAURI_INVOKE("catalog_create_property", { args }, options)),
+	/** List extractable single-line `Key: Value` fields found in papers' `extra` text. */
+	catalogListExtraFields: (args: CatalogListExtraFieldsArgs, options?: InvokeOptions) => typedError<ExtraFieldSummary[], ErrorBody_Serialize>(__TAURI_INVOKE("catalog_list_extra_fields", { args }, options)),
+	catalogCreateProperty: (args: CatalogCreatePropertyArgs_Deserialize, options?: InvokeOptions) => typedError<CreatePropertyResult_Serialize, ErrorBody_Serialize>(__TAURI_INVOKE("catalog_create_property", { args }, options)),
 	catalogUpdateProperty: (args: CatalogUpdatePropertyArgs_Deserialize, options?: InvokeOptions) => typedError<CustomProperty_Serialize, ErrorBody_Serialize>(__TAURI_INVOKE("catalog_update_property", { args }, options)),
 	catalogDeleteProperty: (args: CatalogDeletePropertyArgs, options?: InvokeOptions) => typedError<null, ErrorBody_Serialize>(__TAURI_INVOKE("catalog_delete_property", { args }, options)),
 	catalogSetPaperProperty: (args: CatalogSetPaperPropertyArgs_Deserialize, options?: InvokeOptions) => typedError<PaperRecord_Serialize, ErrorBody_Serialize>(__TAURI_INVOKE("catalog_set_paper_property", { args }, options)),
@@ -504,8 +506,6 @@ export const commands = {
 	 * empty strings clear). Marks the row `meta_source = "manual"`.
 	 */
 	paperUpdateMeta: (args: PaperUpdateMetaArgs_Deserialize, options?: InvokeOptions) => typedError<PaperRecord_Serialize, ErrorBody_Serialize>(__TAURI_INVOKE("paper_update_meta", { args }, options)),
-	/** Update or clear the `remark:` line in a paper's `extra` field. */
-	paperSetRemark: (args: PaperSetRemarkArgs_Deserialize, options?: InvokeOptions) => typedError<PaperRecord_Serialize, ErrorBody_Serialize>(__TAURI_INVOKE("paper_set_remark", { args }, options)),
 	/** Replace catalog tags for a paper (syncs metadata.json projection). */
 	paperSetTags: (args: PaperSetTagsArgs_Deserialize, options?: InvokeOptions) => typedError<PaperRecord_Serialize, ErrorBody_Serialize>(__TAURI_INVOKE("paper_set_tags", { args }, options)),
 	/**
@@ -3233,6 +3233,8 @@ export type CatalogCreatePropertyArgs_Deserialize = {
 	/**  `select` (default) or `text`. */
 	propertyType?: string | null,
 	options?: PropertyOption_Deserialize[],
+	/**  Optional Extra key to copy once into existing papers (text properties only). */
+	importExtraKey?: string | null,
 };
 
 export type CatalogCreatePropertyArgs_Serialize = {
@@ -3241,6 +3243,8 @@ export type CatalogCreatePropertyArgs_Serialize = {
 	/**  `select` (default) or `text`. */
 	propertyType: string | null,
 	options: PropertyOption_Serialize[],
+	/**  Optional Extra key to copy once into existing papers (text properties only). */
+	importExtraKey: string | null,
 };
 
 export type CatalogDeletePropertyArgs = {
@@ -3378,6 +3382,10 @@ export type CatalogEntry_Serialize = {
 	 *  the Upgrade button solely when this is `Some(true)`.
 	 */
 	updateAvailable?: boolean,
+};
+
+export type CatalogListExtraFieldsArgs = {
+	vaultPath: string,
 };
 
 export type CatalogListPropertiesArgs = {
@@ -4416,6 +4424,24 @@ export type CoolPapersNotes_Serialize = {
 	matchedBy: string | null,
 };
 
+export type CreatePropertyResult = CreatePropertyResult_Serialize | CreatePropertyResult_Deserialize;
+
+export type CreatePropertyResult_Deserialize = {
+	property: CustomProperty_Deserialize,
+	importedCount: number,
+	skippedDuplicateCount: number,
+	skippedTooLongCount: number,
+	fileWriteFailed: boolean,
+};
+
+export type CreatePropertyResult_Serialize = {
+	property: CustomProperty_Serialize,
+	importedCount: number,
+	skippedDuplicateCount: number,
+	skippedTooLongCount: number,
+	fileWriteFailed: boolean,
+};
+
 export type CreateVaultResult = {
 	path: string,
 	created: string[],
@@ -5054,6 +5080,12 @@ export type ExportSelection_Serialize =
 { kind: "folder"; path: string; recursive: boolean } |
 /**  Explicit vault-relative paper folder paths, in the given order. */
 { kind: "paths"; paths: string[] };
+
+export type ExtraFieldSummary = {
+	key: string,
+	paperCount: number,
+	duplicateCount: number,
+};
 
 export type FeedItem = FeedItem_Serialize | FeedItem_Deserialize;
 
@@ -8345,22 +8377,6 @@ export type PaperSetPageCountsArgs = {
 	vaultPath: string,
 	/**  vault-relative paper path → page count. */
 	counts: { [key in string]: number },
-};
-
-export type PaperSetRemarkArgs = PaperSetRemarkArgs_Serialize | PaperSetRemarkArgs_Deserialize;
-
-export type PaperSetRemarkArgs_Deserialize = {
-	vaultPath: string,
-	path: string,
-	value?: string | null,
-	expected?: string | null,
-};
-
-export type PaperSetRemarkArgs_Serialize = {
-	vaultPath: string,
-	path: string,
-	value: string | null,
-	expected: string | null,
 };
 
 export type PaperSetTagsArgs = PaperSetTagsArgs_Serialize | PaperSetTagsArgs_Deserialize;

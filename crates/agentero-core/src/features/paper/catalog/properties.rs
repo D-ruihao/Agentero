@@ -14,7 +14,7 @@ use super::schema::with_catalog;
 use crate::error::AppError;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -130,11 +130,13 @@ pub fn list_properties_conn(
 ) -> Result<Vec<CustomProperty>, AppError> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, name, type, options_json, order_index, created_at, updated_at              FROM custom_properties              ORDER BY order_index ASC, created_at ASC",
+            "SELECT id, name, type, options_json, order_index, created_at, updated_at \
+             FROM custom_properties \
+             ORDER BY order_index ASC, created_at ASC",
         )
         .map_err(AppError::from)?;
 
-    let rows: Vec<CustomProperty> = stmt
+    let mut rows: Vec<CustomProperty> = stmt
         .query_map([], |row| {
             let options_json: String = row.get(3)?;
             let options: Vec<PropertyOption> =
@@ -152,17 +154,40 @@ pub fn list_properties_conn(
         .map_err(AppError::from)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(AppError::from)?;
-
     if rows.is_empty() {
-        if let Some(file_cfg) = read_properties_file(vault_root)? {
-            if !file_cfg.properties.is_empty() {
-                save_properties_to_conn(conn, &file_cfg.properties)?;
-                return Ok(file_cfg.properties);
+        if let Some(config) = read_properties_file(vault_root)? {
+            rows = config.properties;
+            // Creation already owns a transaction for the property and its initial values.
+            if conn.is_autocommit() {
+                save_properties_to_conn(conn, &rows)?;
+            } else {
+                insert_properties(conn, &rows)?;
             }
         }
     }
-
     Ok(rows)
+}
+
+fn insert_properties(conn: &Connection, props: &[CustomProperty]) -> Result<(), AppError> {
+    let mut stmt = conn.prepare(
+        "INSERT INTO custom_properties (id, name, type, options_json, order_index, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )?;
+    for p in props {
+        let options_json =
+            serde_json::to_string(&p.options).map_err(|e| AppError::message(e.to_string()))?;
+        stmt.execute(params![
+            p.id,
+            p.name,
+            p.property_type,
+            options_json,
+            p.order_index,
+            p.created_at,
+            p.updated_at,
+        ])
+        .map_err(AppError::from)?;
+    }
+    Ok(())
 }
 
 pub fn save_properties_to_conn(
@@ -172,29 +197,135 @@ pub fn save_properties_to_conn(
     let tx = conn.unchecked_transaction().map_err(AppError::from)?;
     tx.execute("DELETE FROM custom_properties", [])
         .map_err(AppError::from)?;
-    {
-        let mut stmt = tx
-            .prepare(
-                "INSERT INTO custom_properties (id, name, type, options_json, order_index, created_at, updated_at)                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            )
-            .map_err(AppError::from)?;
-        for p in props {
-            let options_json =
-                serde_json::to_string(&p.options).map_err(|e| AppError::message(e.to_string()))?;
-            stmt.execute(params![
-                p.id,
-                p.name,
-                p.property_type,
-                options_json,
-                p.order_index,
-                p.created_at,
-                p.updated_at,
-            ])
-            .map_err(AppError::from)?;
-        }
-    }
+    insert_properties(&tx, props)?;
     tx.commit().map_err(AppError::from)?;
     Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtraFieldSummary {
+    pub key: String,
+    pub paper_count: usize,
+    pub duplicate_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatePropertyResult {
+    pub property: CustomProperty,
+    pub imported_count: usize,
+    pub skipped_duplicate_count: usize,
+    pub skipped_too_long_count: usize,
+    pub file_write_failed: bool,
+}
+
+/// Upper bound on an Extra key length so freeform prose lines with a colon are
+/// not mistaken for key-value entries.
+const EXTRA_KEY_MAX_CHARS: usize = 64;
+const EXTRA_KEY_MAX_WORDS: usize = 4;
+
+/// Parse one clear single-line `Key: Value` entry from Zotero's `extra` field.
+/// Splits on the first colon so colons inside the value survive unchanged.
+pub fn parse_extra_line(line: &str) -> Option<(&str, &str)> {
+    let (raw_key, raw_value) = line.split_once(':')?;
+    // Skip URLs such as `https://example.com`.
+    if raw_value.starts_with("//") {
+        return None;
+    }
+    let key = raw_key.trim();
+    let char_count = key.chars().count();
+    if char_count == 0 || char_count > EXTRA_KEY_MAX_CHARS {
+        return None;
+    }
+    if key.contains('\t')
+        || key.chars().all(|c| c.is_ascii_digit())
+        || !key.chars().any(char::is_alphabetic)
+    {
+        return None;
+    }
+    let first = key.chars().next()?;
+    let last = key.chars().last()?;
+    if !first.is_alphanumeric() || !last.is_alphanumeric() {
+        return None;
+    }
+    if !key
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | ';'))
+    {
+        return None;
+    }
+    if key.split_whitespace().count() > EXTRA_KEY_MAX_WORDS {
+        return None;
+    }
+    Some((key, raw_value.trim()))
+}
+
+enum ExtraValue<'a> {
+    Empty,
+    Value(&'a str),
+    Duplicate,
+    TooLong,
+}
+
+// Preview and import must agree, including duplicate keys with an empty value.
+fn extra_fields(extra: &str) -> HashMap<String, (&str, ExtraValue<'_>)> {
+    let mut fields: HashMap<String, (&str, ExtraValue<'_>)> = HashMap::new();
+    for (key, value) in extra.lines().filter_map(parse_extra_line) {
+        fields
+            .entry(key.to_lowercase())
+            .and_modify(|entry| entry.1 = ExtraValue::Duplicate)
+            .or_insert_with(|| {
+                (
+                    key,
+                    if value.is_empty() {
+                        ExtraValue::Empty
+                    } else if value.chars().count() > TEXT_VALUE_MAX_CHARS {
+                        ExtraValue::TooLong
+                    } else {
+                        ExtraValue::Value(value)
+                    },
+                )
+            });
+    }
+    fields
+}
+
+/// Discover extractable single-line `Key: Value` fields across all papers in the vault.
+pub fn list_extra_fields(vault_root: &Path) -> Result<Vec<ExtraFieldSummary>, AppError> {
+    with_catalog(vault_root, |conn| {
+        let mut stmt = conn
+            .prepare("SELECT extra FROM papers WHERE extra IS NOT NULL AND extra != ''")
+            .map_err(AppError::from)?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(AppError::from)?;
+
+        let mut summary: BTreeMap<String, ExtraFieldSummary> = BTreeMap::new();
+        for row in rows {
+            let extra = row.map_err(AppError::from)?;
+            for (lower, (display_key, value)) in extra_fields(&extra) {
+                let item = summary.entry(lower).or_insert_with(|| ExtraFieldSummary {
+                    key: display_key.to_string(),
+                    paper_count: 0,
+                    duplicate_count: 0,
+                });
+                match value {
+                    ExtraValue::Duplicate => item.duplicate_count += 1,
+                    ExtraValue::Value(_) => item.paper_count += 1,
+                    _ => {}
+                }
+            }
+        }
+
+        let mut list: Vec<_> = summary
+            .into_values()
+            .filter(|field| field.paper_count > 0)
+            .collect();
+        // Preserve the case-insensitive key order of the BTreeMap for ties.
+        list.sort_by_key(|field| std::cmp::Reverse(field.paper_count));
+        Ok(list)
+    })
 }
 
 /// Create a new custom property (`select` or `text`).
@@ -207,16 +338,36 @@ pub fn create_property(
     property_type: &str,
     options: Vec<PropertyOption>,
 ) -> Result<CustomProperty, AppError> {
+    create_property_with_extra(vault_root, name, property_type, options, None)
+        .map(|result| result.property)
+}
+
+/// Create a new custom property, optionally copying one Extra key's values once
+/// across all existing papers in the vault inside a single SQLite transaction.
+pub fn create_property_with_extra(
+    vault_root: &Path,
+    name: &str,
+    property_type: &str,
+    options: Vec<PropertyOption>,
+    import_extra_key: Option<&str>,
+) -> Result<CreatePropertyResult, AppError> {
     let name = name.trim();
     if name.is_empty() {
         return Err(AppError::message("property name cannot be empty"));
     }
     let property_type = normalize_property_type(property_type)?;
+    let import_key = import_extra_key
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .map(str::to_lowercase);
+    if import_key.is_some() && property_type != PROPERTY_TYPE_TEXT {
+        return Err(AppError::message(
+            "importing initial values from Extra is only supported for text properties",
+        ));
+    }
+
     let now = crate::time::now_rfc3339_millis();
     let prop_id = format!("prop_{}", uuid::Uuid::new_v4().simple());
-    let mut props = list_properties(vault_root)?;
-    let order_index = props.last().map_or(0, |p| p.order_index + 1);
-
     let clean_options: Vec<PropertyOption> = if property_type == PROPERTY_TYPE_TEXT {
         Vec::new()
     } else {
@@ -238,21 +389,115 @@ pub fn create_property(
             .collect()
     };
 
-    let new_prop = CustomProperty {
-        id: prop_id,
-        name: name.to_string(),
-        property_type,
-        order_index,
-        options: clean_options,
-        created_at: now.clone(),
-        updated_at: now,
-    };
-    props.push(new_prop.clone());
+    with_catalog(vault_root, |conn| {
+        let tx =
+            rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        let mut props = list_properties_conn(vault_root, &tx)?;
+        let order_index = props.last().map_or(0, |p| p.order_index + 1);
+        let new_prop = CustomProperty {
+            id: prop_id,
+            name: name.to_string(),
+            property_type,
+            order_index,
+            options: clean_options,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        insert_properties(&tx, std::slice::from_ref(&new_prop))?;
+        props.push(new_prop.clone());
 
-    with_catalog(vault_root, |conn| save_properties_to_conn(conn, &props))?;
-    write_properties_file(vault_root, &props)?;
+        let mut imported_count = 0;
+        let mut skipped_duplicate_count = 0;
+        let mut skipped_too_long_count = 0;
 
-    Ok(new_prop)
+        if let Some(target_key_lower) = import_key.as_deref() {
+            let candidates: Vec<(String, String, Option<String>)> = {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT path, extra, custom_props_json \
+                         FROM papers \
+                         WHERE extra IS NOT NULL AND extra != ''",
+                    )
+                    .map_err(AppError::from)?;
+                let rows = stmt
+                    .query_map([], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                        ))
+                    })
+                    .map_err(AppError::from)?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(AppError::from)?
+            };
+
+            let mut update_stmt = tx
+                .prepare(
+                    "UPDATE papers SET custom_props_json = ?1, updated_at = ?2 WHERE path = ?3",
+                )
+                .map_err(AppError::from)?;
+
+            for (path, extra, custom_props_json) in candidates {
+                let fields = extra_fields(&extra);
+                let Some((_, value)) = fields.get(target_key_lower) else {
+                    continue;
+                };
+                match value {
+                    ExtraValue::Empty => {}
+                    ExtraValue::Duplicate => {
+                        skipped_duplicate_count += 1;
+                    }
+                    ExtraValue::TooLong => {
+                        skipped_too_long_count += 1;
+                    }
+                    ExtraValue::Value(value) => {
+                        let mut map: HashMap<String, String> = match custom_props_json
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            Some(raw) => serde_json::from_str(raw).map_err(|e| {
+                                AppError::message(format!(
+                                    "failed to parse custom_props_json for {path}: {e}"
+                                ))
+                            })?,
+                            None => HashMap::new(),
+                        };
+                        map.insert(new_prop.id.clone(), (*value).to_owned());
+                        let next_json = serde_json::to_string(&map)
+                            .map_err(|e| AppError::message(e.to_string()))?;
+                        update_stmt
+                            .execute(params![next_json, now, path])
+                            .map_err(AppError::from)?;
+                        imported_count += 1;
+                    }
+                }
+            }
+        }
+
+        tx.commit()?;
+
+        // The catalog is committed. Report projection errors without inviting a second import.
+        let mut file_write_failed = false;
+        if let Err(error) = write_properties_file(vault_root, &props) {
+            log::warn!(target: "agentero::catalog", "properties.json write failed: {error}");
+            file_write_failed = true;
+        }
+        if imported_count > 0 {
+            if let Err(error) = super::sidecar::flush_pending_conn(vault_root, conn, None) {
+                log::warn!(target: "agentero::catalog", "sidecar projection remains pending: {error}");
+                file_write_failed = true;
+            }
+        }
+        Ok(CreatePropertyResult {
+            property: new_prop,
+            imported_count,
+            skipped_duplicate_count,
+            skipped_too_long_count,
+            file_write_failed,
+        })
+    })
 }
 
 /// Update property name, order_index, or options.
@@ -697,5 +942,253 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(p.custom_props.is_empty());
+    }
+
+    fn insert_test_paper_with_extra(
+        vault: &Path,
+        path: &str,
+        id: &str,
+        extra: Option<&str>,
+        existing_props: HashMap<String, String>,
+    ) {
+        let mut paper = PaperRecord::local_pdf(id.into(), format!("Title {id}")).at_path(path);
+        paper.extra = extra.map(str::to_string);
+        paper.custom_props = existing_props;
+        std::fs::create_dir_all(vault.join(path)).unwrap();
+        papers::upsert_paper(vault, &paper).unwrap();
+    }
+
+    #[test]
+    fn test_parse_extra_line_and_list_extra_fields() {
+        assert_eq!(
+            parse_extra_line("remark: 中文: a:b"),
+            Some(("remark", "中文: a:b"))
+        );
+        assert_eq!(
+            parse_extra_line("  Citation Key : smith:2099  "),
+            Some(("Citation Key", "smith:2099"))
+        );
+        assert_eq!(
+            parse_extra_line("TL;DR: short: summary"),
+            Some(("TL;DR", "short: summary"))
+        );
+        assert_eq!(parse_extra_line("https://example.com/a:b"), None);
+        assert_eq!(parse_extra_line("12:30"), None);
+        assert_eq!(
+            parse_extra_line("This is a long freeform sentence with too many words: value"),
+            None
+        );
+        assert_eq!(parse_extra_line("no colon here"), None);
+
+        let dir = tempdir().unwrap();
+        let vault = dir.path();
+        crate::features::paper::catalog::schema::ensure_catalog(vault).unwrap();
+
+        insert_test_paper_with_extra(
+            vault,
+            "papers/p1",
+            "p1",
+            Some("remark: first: note\r\nTL;DR: concise summary\r\nhttps://example.com"),
+            HashMap::new(),
+        );
+        insert_test_paper_with_extra(
+            vault,
+            "papers/p2",
+            "p2",
+            Some("Remark: second note\nempty_key:   "),
+            HashMap::new(),
+        );
+        insert_test_paper_with_extra(
+            vault,
+            "papers/p3",
+            "p3",
+            Some("remark: a\nRemark: b\nTL;DR: second summary"),
+            HashMap::new(),
+        );
+
+        let fields = list_extra_fields(vault).unwrap();
+        assert_eq!(
+            fields,
+            vec![
+                ExtraFieldSummary {
+                    key: "remark".into(),
+                    paper_count: 2,
+                    duplicate_count: 1,
+                },
+                ExtraFieldSummary {
+                    key: "TL;DR".into(),
+                    paper_count: 2,
+                    duplicate_count: 0,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn test_create_property_with_extra_copies_once_and_preserves_state() {
+        let dir = tempdir().unwrap();
+        let vault = dir.path();
+        crate::features::paper::catalog::schema::ensure_catalog(vault).unwrap();
+
+        let existing = create_property(vault, "Keep", "text", vec![]).unwrap();
+        let mut keep_map = HashMap::new();
+        keep_map.insert(existing.id.clone(), "untouched".into());
+
+        let too_long_line = format!("remark: {}", "x".repeat(TEXT_VALUE_MAX_CHARS + 1));
+        insert_test_paper_with_extra(
+            vault,
+            "papers/p1",
+            "p1",
+            Some("remark: 核心结论: A:B\r\nProject: alpha"),
+            keep_map.clone(),
+        );
+        insert_test_paper_with_extra(
+            vault,
+            "papers/p2",
+            "p2",
+            Some("remark: a\nRemark: b\nproject: beta"),
+            HashMap::new(),
+        );
+        insert_test_paper_with_extra(
+            vault,
+            "papers/p3",
+            "p3",
+            Some(&too_long_line),
+            HashMap::new(),
+        );
+        insert_test_paper_with_extra(vault, "papers/p4", "p4", Some("remark:   "), HashMap::new());
+
+        let fields = list_extra_fields(vault).unwrap();
+        let preview = fields
+            .iter()
+            .find(|field| field.key.eq_ignore_ascii_case("remark"))
+            .unwrap();
+        assert_eq!((preview.paper_count, preview.duplicate_count), (1, 1));
+
+        // Select properties cannot import from Extra.
+        assert!(
+            create_property_with_extra(vault, "Bad", "select", vec![], Some("remark")).is_err()
+        );
+
+        // 1. Import `remark` into a user-named property "简记".
+        let res_remark =
+            create_property_with_extra(vault, "简记", "text", vec![], Some("remark")).unwrap();
+        assert_eq!(res_remark.property.name, "简记");
+        assert_eq!(res_remark.imported_count, preview.paper_count);
+        assert!(!res_remark.file_write_failed);
+        assert_eq!(res_remark.skipped_duplicate_count, 1);
+        assert_eq!(res_remark.skipped_too_long_count, 1);
+
+        let p1 = papers::get_by_path(vault, "papers/p1").unwrap().unwrap();
+        assert_eq!(
+            p1.custom_props
+                .get(&res_remark.property.id)
+                .map(String::as_str),
+            Some("核心结论: A:B")
+        );
+        assert_eq!(
+            p1.custom_props.get(&existing.id).map(String::as_str),
+            Some("untouched")
+        );
+        // Extra stays verbatim.
+        assert_eq!(
+            p1.extra.as_deref(),
+            Some("remark: 核心结论: A:B\r\nProject: alpha")
+        );
+        // Sidecar projected on disk.
+        let sidecar = super::super::sidecar::read_sidecar(vault, "papers/p1").unwrap();
+        assert_eq!(
+            sidecar
+                .custom_props
+                .get(&res_remark.property.id)
+                .map(String::as_str),
+            Some("核心结论: A:B")
+        );
+
+        // Duplicate, too-long, and blank papers stay empty.
+        for skipped in ["papers/p2", "papers/p3", "papers/p4"] {
+            let p = papers::get_by_path(vault, skipped).unwrap().unwrap();
+            assert!(!p.custom_props.contains_key(&res_remark.property.id));
+        }
+
+        // Subsequent edit leaves Extra untouched.
+        let edited =
+            set_paper_property(vault, "papers/p1", &res_remark.property.id, Some("edited"))
+                .unwrap();
+        assert_eq!(
+            edited.extra.as_deref(),
+            Some("remark: 核心结论: A:B\r\nProject: alpha")
+        );
+
+        // 2. Import a second arbitrary Extra field (`project`) to verify generality.
+        let res_project =
+            create_property_with_extra(vault, "所属课题", "text", vec![], Some("project")).unwrap();
+        assert_eq!(res_project.imported_count, 2);
+        assert_eq!(res_project.skipped_duplicate_count, 0);
+        assert_eq!(
+            papers::get_by_path(vault, "papers/p1")
+                .unwrap()
+                .unwrap()
+                .custom_props
+                .get(&res_project.property.id)
+                .map(String::as_str),
+            Some("alpha")
+        );
+        assert_eq!(
+            papers::get_by_path(vault, "papers/p2")
+                .unwrap()
+                .unwrap()
+                .custom_props
+                .get(&res_project.property.id)
+                .map(String::as_str),
+            Some("beta")
+        );
+    }
+
+    #[test]
+    fn committed_import_reports_file_failure_without_losing_values() {
+        let dir = tempdir().unwrap();
+        let vault = dir.path();
+        insert_test_paper_with_extra(vault, "papers/p1", "p1", Some("remark: ok"), HashMap::new());
+        // A directory prevents atomic replacement of the properties file.
+        fs::create_dir(properties_file_path(vault)).unwrap();
+        let result =
+            create_property_with_extra(vault, "Note", "text", vec![], Some("remark")).unwrap();
+        assert!(result.file_write_failed);
+        assert_eq!(list_properties(vault).unwrap().len(), 1);
+        let row = papers::get_by_path(vault, "papers/p1").unwrap().unwrap();
+        assert_eq!(row.custom_props[&result.property.id], "ok");
+    }
+
+    #[test]
+    fn test_create_property_with_extra_rolls_back_on_batch_error() {
+        let dir = tempdir().unwrap();
+        let vault = dir.path();
+        crate::features::paper::catalog::schema::ensure_catalog(vault).unwrap();
+
+        insert_test_paper_with_extra(vault, "papers/p1", "p1", Some("remark: ok"), HashMap::new());
+        insert_test_paper_with_extra(
+            vault,
+            "papers/p2",
+            "p2",
+            Some("remark: boom"),
+            HashMap::new(),
+        );
+        // Corrupt custom_props_json on the second paper to force mid-batch failure.
+        with_catalog(vault, |conn| {
+            conn.execute(
+                "UPDATE papers SET custom_props_json = '{bad json' WHERE path = 'papers/p2'",
+                [],
+            )
+            .map_err(AppError::from)?;
+            Ok(())
+        })
+        .unwrap();
+
+        assert!(create_property_with_extra(vault, "简记", "text", vec![], Some("remark")).is_err());
+        // Neither the property nor the first paper's update was committed.
+        assert!(list_properties(vault).unwrap().is_empty());
+        let p1 = papers::get_by_path(vault, "papers/p1").unwrap().unwrap();
+        assert!(p1.custom_props.is_empty());
     }
 }
