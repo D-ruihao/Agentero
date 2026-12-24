@@ -130,6 +130,7 @@ function samePapers(a: PaperLibraryRow[], b: PaperLibraryRow[]): boolean {
 			x.has_pdf !== y.has_pdf ||
 			x.title !== y.title ||
 			(x.code_repo ?? "") !== (y.code_repo ?? "") ||
+			(x.extra ?? "") !== (y.extra ?? "") ||
 			tagsFingerprint(x.tags) !== tagsFingerprint(y.tags) ||
 			JSON.stringify(x.custom_props ?? {}) !==
 				JSON.stringify(y.custom_props ?? {})

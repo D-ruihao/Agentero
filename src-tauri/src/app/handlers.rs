@@ -47,6 +47,8 @@ macro_rules! command_list {
             crate::features::agent::commands::doctor_open_agent_login_terminal,
             $($desktop_only)*
             crate::features::agent::commands::doctor_open_agent_cli_terminal,
+            $($desktop_only)*
+            crate::features::agent::commands::doctor_open_dsh_acp_config,
             crate::features::system::network::commands::doctor_check_network,
             crate::features::system::desktop_apps::commands::desktop_apps_probe,
             crate::features::system::desktop_apps::commands::desktop_app_open,
@@ -176,6 +178,7 @@ macro_rules! command_list {
             crate::features::paper::discovery::coolpapers::commands::paper_coolpapers_notes,
             crate::features::paper::discovery::coolpapers::commands::paper_coolpapers_import,
             crate::features::paper::catalog::commands::catalog_list_properties,
+            crate::features::paper::catalog::commands::catalog_list_extra_fields,
             crate::features::paper::catalog::commands::catalog_create_property,
             crate::features::paper::catalog::commands::catalog_update_property,
             crate::features::paper::catalog::commands::catalog_delete_property,

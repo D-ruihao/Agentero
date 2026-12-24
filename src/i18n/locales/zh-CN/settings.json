@@ -99,8 +99,9 @@
 		"start": "开启移动端访问",
 		"stop": "关闭移动端访问",
 		"qrAlt": "配对二维码",
+		"enlargeQr": "点击放大二维码",
 		"pairing": {
-			"title": "配对 iPhone 或 iPad"
+			"title": "配对手机或平板电脑"
 		},
 		"copyLink": "复制配对链接",
 		"copied": "已复制配对链接",
@@ -647,6 +648,8 @@
 		"updateAgentTitle": "更新 Agent CLI",
 		"openCliAria": "在终端打开 {{name}} CLI",
 		"openCliTitle": "打开终端执行 {{command}}",
+		"openDshConfigTitle": "打开 ACP 配置文件（profiles/acp/cordis.patch.yml）",
+		"openDshConfigFailed": "无法打开 Dsh 的 ACP 配置文件。",
 		"updateSuccess": "已更新 {{name}}",
 		"lifecycleWaiting": "正在等待安装器…",
 		"lifecycleInstalling": "正在运行安装器…",

@@ -4,7 +4,7 @@
  * create-option, and option selection/clear.
  */
 import { Check, ChevronDown, Plus, Search, Trash2, X } from "lucide-react";
-import { type MouseEvent, useMemo, useState } from "react";
+import { type MouseEvent, type ReactElement, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { EDITABLE_CELL } from "@/components/library/cell-styles";
 import {
@@ -32,13 +32,17 @@ type SelectCellProps = {
 	property: CustomProperty;
 	selectedOptionId: string | undefined;
 	className?: string;
+	trigger?: ReactElement;
+	onOpenChange?: (open: boolean) => void;
 };
 
 export function SelectCell({
 	paperPath,
 	property: initialProperty,
 	selectedOptionId,
+	trigger,
 	className,
+	onOpenChange,
 }: SelectCellProps) {
 	const { t } = useTranslation("sidebar");
 	const allProps = useCustomProperties();
@@ -67,13 +71,18 @@ export function SelectCell({
 		);
 	}, [property.options, search]);
 
+	const setPopoverOpen = (next: boolean) => {
+		setOpen(next);
+		onOpenChange?.(next);
+	};
+
 	const handleSelect = async (
 		e: MouseEvent<HTMLElement>,
 		optId: string | null,
 	) => {
 		e.stopPropagation();
 		await setPaperCustomProperty(paperPath, property.id, optId);
-		setOpen(false);
+		setPopoverOpen(false);
 		setSearch("");
 	};
 
@@ -87,7 +96,7 @@ export function SelectCell({
 			name,
 			selectedColor,
 		);
-		setOpen(false);
+		setPopoverOpen(false);
 		setSearch("");
 		setSelectedColor(null);
 	};
@@ -101,39 +110,41 @@ export function SelectCell({
 	};
 
 	return (
-		<Popover open={open} onOpenChange={setOpen}>
+		<Popover open={open} onOpenChange={setPopoverOpen}>
 			<PopoverTrigger asChild>
-				<button
-					type="button"
-					onClick={(e) => {
-						e.stopPropagation();
-					}}
-					className={cn(
-						EDITABLE_CELL,
-						"group/select cursor-pointer justify-between",
-						className,
-					)}
-				>
-					{selectedOption ? (
-						<span
-							className="inline-flex max-w-full items-center gap-1.5 truncate rounded-full px-2 py-0.5 font-medium text-xs"
-							style={tagChipStyle(selectedOption.color as TagColorId | null)}
-						>
-							{selectedOption.color ? (
-								<span
-									className="size-1.5 shrink-0 rounded-full"
-									style={tagSwatchStyle(
-										selectedOption.color as TagColorId | null,
-									)}
-								/>
-							) : null}
-							<span className="truncate">{selectedOption.name}</span>
-						</span>
-					) : (
-						<span className="text-muted-foreground/50 text-xs italic">-</span>
-					)}
-					<ChevronDown className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/select:opacity-100" />
-				</button>
+				{trigger ?? (
+					<button
+						type="button"
+						onClick={(e) => {
+							e.stopPropagation();
+						}}
+						className={cn(
+							EDITABLE_CELL,
+							"group/select cursor-pointer justify-between",
+							className,
+						)}
+					>
+						{selectedOption ? (
+							<span
+								className="inline-flex max-w-full items-center gap-1.5 truncate rounded-full px-2 py-0.5 font-medium text-xs"
+								style={tagChipStyle(selectedOption.color as TagColorId | null)}
+							>
+								{selectedOption.color ? (
+									<span
+										className="size-1.5 shrink-0 rounded-full"
+										style={tagSwatchStyle(
+											selectedOption.color as TagColorId | null,
+										)}
+									/>
+								) : null}
+								<span className="truncate">{selectedOption.name}</span>
+							</span>
+						) : (
+							<span className="text-muted-foreground/50 text-xs italic">-</span>
+						)}
+						<ChevronDown className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/select:opacity-100" />
+					</button>
+				)}
 			</PopoverTrigger>
 			<PopoverContent
 				align="start"
